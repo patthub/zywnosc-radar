@@ -32,10 +32,17 @@ Potrzebujesz [uv](https://docs.astral.sh/uv/getting-started/installation/) (sam 
 ```bash
 git clone https://github.com/patthub/zywnosc-radar.git
 cd zywnosc-radar
+curl -fL https://github.com/patthub/zywnosc-radar/releases/latest/download/prawo.db.gz | gunzip > prawo.db
 uv run prawo.py
 ```
 
-Ostatnie polecenie pobiera źródła, buduje bazę i pobiera model językowy (ok. 0,5 GB). Pierwsze uruchomienie trwa ok. 2 godzin:
+Trzecie polecenie pobiera gotową bazę, a czwarte dociąga zmiany od dnia jej przygotowania i to, czego w pliku nie ma
+(poradniki organizacji branżowych bez otwartej licencji). Na Windows pobierz plik z
+[Releases](https://github.com/patthub/zywnosc-radar/releases/latest) i rozpakuj go do folderu projektu jako `prawo.db`.
+
+Możesz też pominąć trzecie polecenie i zbudować bazę od zera.
+
+`uv run prawo.py` pobiera źródła i model językowy (ok. 0,5 GB). Budowa od zera trwa ok. 2 godzin:
 ok. pół godziny pobierania i ok. 1,5 godziny indeksowania prawie 100 tys. fragmentów. Możesz je przerwać i wznowić tym samym
 poleceniem. Akty bazowe są indeksowane najpierw, więc pytać można wcześniej. Kolejne aktualizacje trwają ok. 10 minut.
 
@@ -210,5 +217,11 @@ Własne PDF-y (np. wytyczne branżowe) zapisz w folderze `wytyczne` i uruchom `u
 
 `uv run test_prawo.py` sprawdza parsery, wykrywanie zmian i trafność na 28 pytaniach kontrolnych.
 
-Kod: licencja [MIT](LICENSE). Teksty prawne i dokumenty pochodzą z serwisów wymienionych wyżej. Repozytorium ich nie
-zawiera, każdy pobiera je bezpośrednio ze źródeł.
+Kod: licencja [MIT](LICENSE). Teksty prawne i dokumenty pochodzą z serwisów wymienionych wyżej i licencja MIT ich nie
+obejmuje. Gotowa baza w Releases jest udostępniona niekomercyjnie, z linkiem do źródła przy każdym dokumencie:
+
+- treści Komisji Europejskiej i rejestry DG SANTE: © Unia Europejska, CC BY 4.0,
+- Przegląd Prawa Rolnego: CC BY 4.0 lub CC BY-SA 4.0 (autor i licencja są w uwagach do artykułu),
+- streszczenia EFSA Journal: CC BY-ND lub CC BY, streszczenia z Europe PMC: CC BY, CC BY-NC lub CC BY-NC-ND.
+
+Baza zawiera wyodrębniony tekst, nie oryginalne pliki. Jeśli masz prawa do któregoś tekstu i nie chcesz go tutaj, zgłoś to w Issues.
