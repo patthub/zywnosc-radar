@@ -3,6 +3,7 @@
 Uruchom `uv run prawo.py`, żeby zaktualizować bazę, albo `uv run prawo.py Sejm GIS` dla wybranych źródeł.
 """
 import csv
+import gzip
 import html
 import http.client
 import io
@@ -10,6 +11,7 @@ import json
 import logging
 import os
 import re
+import shutil
 import sqlite3
 import ssl
 import sys
@@ -28,7 +30,8 @@ from pathlib import Path
 import certifi
 import numpy as np
 
-DB = Path(__file__).with_name("prawo.db")
+DB = Path(os.environ.get("ZYWNOSC_RADAR_DB") or Path(__file__).with_name("prawo.db"))
+READY_DB = "https://github.com/patthub/zywnosc-radar/releases/latest/download/prawo.db.gz"
 FILES = Path(__file__).with_name("wytyczne")
 
 # --- Zakres: tu dopisuje się kolejne akty i źródła -------------------------
@@ -486,6 +489,19 @@ def connect(path=None):
     db.row_factory = sqlite3.Row
     db.executescript(SCHEMA)
     return db
+
+
+def download_ready():
+    """Pobiera gotową bazę z Releases. Plik pojawia się dopiero w całości; istniejącej bazy nie rusza."""
+    DB.parent.mkdir(parents=True, exist_ok=True)
+    tmp = DB.with_name(f"{DB.name}.{os.getpid()}.tmp")
+    try:
+        with urllib.request.urlopen(READY_DB, timeout=120, context=TLS) as r, gzip.open(r) as data, tmp.open("wb") as out:
+            shutil.copyfileobj(data, out, 1 << 20)
+        if not DB.exists():  # drugi proces mógł skończyć wcześniej
+            os.replace(tmp, DB)
+    finally:
+        tmp.unlink(missing_ok=True)
 
 
 def today():
@@ -1428,6 +1444,7 @@ def search(db, query, status=None, limit=8, others=4):
 
     Najpierw do `limit` przepisów, potem do `others` innych źródeł, żeby wytyczne i komunikaty nie wypchnęły prawa.
     """
+    query = query[:1000]
     terms = stems(query)
     if not terms:
         return []
@@ -1480,7 +1497,7 @@ def search(db, query, status=None, limit=8, others=4):
 
 def search_register(db, name, query, limit=10):
     """Pozycje rejestru ze wszystkimi słowami; gdy takich nie ma, z którymkolwiek. Puste pytanie: najnowsze."""
-    terms = [f'"{t}"' + "*" * (len(t) > 2) for t in stems(query)]  # „C” w „vitamin C” to całe słowo
+    terms = [f'"{t}"' + "*" * (len(t) > 2) for t in stems(query[:1000])]  # „C” w „vitamin C” to całe słowo
     order = "day DESC, " if name == "RASFF" else ""
     if not terms:
         return True, db.execute("SELECT * FROM registry WHERE register=? ORDER BY day DESC LIMIT ?", (name, limit)).fetchall()

@@ -1,4 +1,6 @@
 """Testy: `uv run test_prawo.py`. Część offline działa zawsze, test trafności wymaga pobranej bazy."""
+import asyncio
+import gzip
 import json
 import tempfile
 from pathlib import Path
@@ -284,6 +286,51 @@ def test_refresh():
                 assert len(calls) == expected, last_ok
         finally:
             prawo.DB, prawo.sync = db_path, sync
+
+
+def test_ready_database():
+    """Brak bazy: narzędzia mówią, że się przygotowuje. Pobrana baza pojawia się w całości, a istniejąca zostaje."""
+    db_path, url = prawo.DB, prawo.READY_DB
+    with tempfile.TemporaryDirectory() as tmp:
+        prawo.DB, prawo.READY_DB = Path(tmp) / "dane" / "t.db", (Path(tmp) / "x.gz").as_uri()
+        try:
+            try:
+                server.szukaj("miód")
+                raise RuntimeError("bez bazy narzędzie musi zgłosić błąd")
+            except ValueError as e:
+                assert "przygotowywana" in str(e) and not prawo.DB.exists()
+            (Path(tmp) / "x.gz").write_bytes(gzip.compress(b"nowa")[:-6])
+            try:
+                prawo.download_ready()
+                raise RuntimeError("ucięty plik nie może zostać bazą")
+            except EOFError:
+                assert not list(prawo.DB.parent.iterdir())
+            for content, expected in ((b"nowa", b"nowa"), (b"inna", b"nowa")):
+                (Path(tmp) / "x.gz").write_bytes(gzip.compress(content))
+                prawo.download_ready()
+                assert prawo.DB.read_bytes() == expected and len(list(prawo.DB.parent.iterdir())) == 1
+        finally:
+            prawo.DB, prawo.READY_DB = db_path, url
+
+
+def test_limit():
+    async def app(scope, receive, send):
+        await send({"status": 200})
+
+    async def ask(limit, size=b"10"):
+        sent = []
+
+        async def send(message):
+            sent.append(message)
+        await limit({"type": "http", "headers": [(b"content-length", size)]}, None, send)
+        return sent[0]["status"]
+
+    async def run():
+        limit = server.Limit(app, 2)
+        assert [await ask(limit, b"200000"), await ask(limit), await ask(limit), await ask(limit)] == [413, 200, 200, 429]
+        limit.times[0] -= 61
+        assert await ask(limit) == 200
+    asyncio.run(run())
 
 
 FIC, GFL, HIG, CLAIMS, NOVEL, SUPL = "32011R1169", "32002R0178", "32004R0852", "32006R1924", "32015R2283", "DU/2007/1425"

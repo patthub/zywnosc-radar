@@ -1,8 +1,11 @@
 """Serwer MCP (stdio) nad bazą z prawo.py."""
+import collections
 import itertools
+import os
 import re
 import sys
 import threading
+import time
 from datetime import date, datetime, timedelta, timezone
 from typing import Literal
 
@@ -29,6 +32,15 @@ mcp = FastMCP(
 )
 
 PAGE = 30_000  # załączniki z wykazami mają nawet setki tysięcy znaków
+
+
+PREPARING = "Baza jest przygotowywana: pierwsze uruchomienie pobiera ok. 0,8 GB. Spróbuj ponownie za kilka minut."
+
+
+def open_db():
+    if not prawo.DB.exists():
+        raise ValueError(PREPARING)
+    return prawo.connect()
 
 
 def footer(db):
@@ -60,7 +72,7 @@ def szukaj(zapytanie: str, status: str | None = None, limit: int = 8) -> str:
     a z dopiskiem UE lub PL także do porządku prawnego, np. "prawo PL", "prawo UE", "wytyczne PL".
     Przy pytaniu o wykładnię wykonaj drugie wyszukiwanie ze statusem "wytyczne".
     """
-    with prawo.closing(prawo.connect()) as db:
+    with prawo.closing(open_db()) as db:
         limit = max(1, min(limit, 20))
         out = [
             f"[{u['status']}] {u['name'] or u['doc_title']}, {u['ref']} {u['title']}\n"
@@ -107,7 +119,7 @@ def pobierz_artykul(akt: str, oznaczenie: str = "", czesc: int = 1) -> str:
     oznaczenie: np. "art. 9", "§ 3", "załącznik II", "motyw 12", "część 1". Puste zwraca spis treści i uwagi o akcie.
     czesc: numer części, gdy jednostka jest długa (np. załącznik z wykazem dodatków).
     """
-    with prawo.closing(prawo.connect()) as db:
+    with prawo.closing(open_db()) as db:
         doc = db.execute(
             "SELECT * FROM docs WHERE id=? OR (name!='' AND lower(name)=lower(?))", (akt.strip(), akt.strip())
         ).fetchone()
@@ -143,7 +155,7 @@ def co_nowego(dni: int = 30, status: str | None = None) -> str:
     """
     since = (date.today() - timedelta(days=max(1, min(dni, 3650)))).isoformat()
     limit = 40 if status else 10
-    with prawo.closing(prawo.connect()) as db:
+    with prawo.closing(open_db()) as db:
         rows = db.execute(
             "SELECT e.day, e.what, d.* FROM events e JOIN docs d ON d.id=e.doc "
             "WHERE e.day>=? AND (? IS NULL OR d.status LIKE ? || '%') ORDER BY e.day DESC, e.rowid DESC",
@@ -168,7 +180,7 @@ def szukaj_w_rejestrze(rejestr: Literal["RASFF", "oświadczenia zdrowotne", "now
     oświadczenia zdrowotne: rejestr z rozporządzenia 1924/2006, dozwolone (Authorised) i odrzucone, z warunkami stosowania.
     nowa żywność: katalog Komisji, czy składnik jest "novel"; ma charakter informacyjny, wiąże wykaz z rozporządzenia 2017/2470.
     """
-    with prawo.closing(prawo.connect()) as db:
+    with prawo.closing(open_db()) as db:
         exact, rows = prawo.search_register(db, rejestr, zapytanie, max(1, min(limit, 50)))
         out = [f"{r['title']}\n{r['id']}{', ' + r['day'] if r['day'] else ''}\n{r['url']}\n{r['body'][:2000]}" for r in rows]
         note = "" if exact or not rows else "Żadna pozycja nie zawiera wszystkich słów. Najbliższe:\n\n"
@@ -181,7 +193,7 @@ def pestycydy(produkt: str, substancja: str = "") -> str:
 
     produkt: po polsku lub angielsku, np. "jabłka". substancja: nazwa angielska, np. "glyphosate"; pusta zwraca wszystkie.
     """
-    with prawo.closing(prawo.connect()) as db:
+    with prawo.closing(open_db()) as db:
         best, others = prawo.find_products(db, produkt)
         if not best:
             return f"W bazie pestycydów nie ma produktu „{produkt}”. Spróbuj nazwy ogólniejszej albo angielskiej." + footer(db)
@@ -219,6 +231,57 @@ def refresh_if_stale():
         print(f"Aktualizacja w tle nie powiodła się: {e}", file=sys.stderr)
 
 
+def keep_fresh(every=24 * 3600):
+    """Przy pierwszym uruchomieniu pobiera model i gotową bazę, potem raz dziennie ją aktualizuje."""
+    while True:
+        try:
+            if not prawo.DB.exists():
+                print("Pobieram model językowy i gotową bazę...", file=sys.stderr)
+                prawo.embed(["query: test"])
+                prawo.download_ready()
+                print("Baza gotowa.", file=sys.stderr)
+        except Exception as e:
+            print(f"Przygotowanie bazy nie powiodło się, ponowię za 10 minut: {e}", file=sys.stderr)
+            time.sleep(600)
+            continue
+        refresh_if_stale()
+        time.sleep(every)
+
+
+class Limit:
+    """Wspólny limit żądań na minutę: zapytania z Claude przychodzą z adresów Anthropic, więc limit na IP nic by nie dał."""
+
+    def __init__(self, app, per_minute):
+        self.app, self.per_minute, self.times = app, per_minute, collections.deque()
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] == "http":
+            now = time.monotonic()
+            while self.times and self.times[0] < now - 60:
+                self.times.popleft()
+            size = int(dict(scope["headers"]).get(b"content-length") or 0)
+            status = 413 if size > 100_000 else 429 if len(self.times) >= self.per_minute else 0
+            if status:
+                await send({"type": "http.response.start", "status": status, "headers": [(b"retry-after", b"60")]})
+                await send({"type": "http.response.body", "body": b""})
+                return
+            self.times.append(now)
+        await self.app(scope, receive, send)
+
+
+def http_app():
+    """Serwer dla wielu osób przez HTTP, pod adresem /mcp. Bez logowania: baza zawiera tylko publiczne teksty."""
+    mcp.settings.stateless_http = True
+    # ochrona przed DNS rebinding przepuszcza tylko localhost, a tu adresem jest domena tunelu
+    mcp.settings.transport_security = None
+    return Limit(mcp.streamable_http_app(), int(os.environ.get("LIMIT_NA_MINUTE", "120")))
+
+
 if __name__ == "__main__":
-    threading.Thread(target=refresh_if_stale, daemon=True).start()
-    mcp.run()
+    threading.Thread(target=keep_fresh, daemon=True).start()
+    if "--http" in sys.argv:
+        import uvicorn
+
+        uvicorn.run(http_app(), host=os.environ.get("HOST", "127.0.0.1"), port=int(os.environ.get("PORT", "8000")))
+    else:
+        mcp.run()

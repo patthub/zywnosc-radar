@@ -106,6 +106,40 @@ Nie przenoś potem folderu projektu, bo konfiguracja zapisuje jego ścieżkę. P
 
 **Odłączenie:** usuń wpis `zywnosc-radar` z tego samego pliku i uruchom aplikację ponownie.
 
+### Własny serwer (Docker), bez instalacji na komputerach użytkowników
+
+Serwer stoi w jednym miejscu, np. na domowym mini PC albo VPS, a w Claude wkleja się tylko adres. Działa wtedy także
+w claude.ai w przeglądarce i w telefonie. Potrzeba 4 GB RAM, 10 GB dysku i [Dockera](https://docs.docker.com/engine/install/).
+
+1. Na serwerze:
+
+   ```bash
+   git clone https://github.com/patthub/zywnosc-radar.git
+   cd zywnosc-radar
+   docker compose up -d
+   docker compose logs -f
+   ```
+
+   Serwer sam pobierze model i gotową bazę (ok. 0,8 GB). Gdy w logach pojawi się „Baza gotowa”, wyjdź przez `Ctrl+C`.
+   Potem raz dziennie aktualizuje bazę i sam wstaje po restarcie komputera.
+2. Wystaw go w internecie przez tunel, bez otwierania portów w routerze. Claude łączy się ze swojej chmury, więc sama sieć
+   domowa nie wystarczy. Najprościej przez [Tailscale Funnel](https://tailscale.com/kb/1223/funnel), po instalacji Tailscale:
+
+   ```bash
+   sudo tailscale funnel --bg 8000
+   ```
+
+   Polecenie wypisze adres w rodzaju `https://serwer.nazwa.ts.net`. Jeśli masz własną domenę, użyj
+   [Cloudflare Tunnel](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/) do `http://localhost:8000`.
+3. W Claude: **Settings → Connectors → Add custom connector** i wklej adres **z końcówką `/mcp`**, np.
+   `https://serwer.nazwa.ts.net/mcp`. Logowania nie ma, więc pola OAuth zostaw puste.
+
+Nowa wersja: `git pull && docker compose up -d --build`. Baza zostaje w wolumenie `dane`.
+
+**Serwer jest publiczny i bez logowania:** każdy, kto zna adres, może zadawać pytania. Baza zawiera tylko publiczne teksty,
+a wspólny limit to 120 żądań na minutę (`LIMIT_NA_MINUTE` w `compose.yaml`). Treść pytań przechodzi przez Twój serwer
+i dostawcę tunelu, więc nie wpisuj w nich poufnych danych.
+
 ### OpenAI Codex
 
 ```bash
@@ -164,7 +198,7 @@ Zapytaj: „Użyj zywnosc-radar i pokaż art. 9 rozporządzenia 1169/2011”. Od
 
 `./codziennie.sh` włącza na macOS codzienną aktualizację o 7:30, a `./codziennie.sh stop` ją wyłącza.
 Na Linuksie dodaj `uv run --directory /ścieżka/do/zywnosc-radar prawo.py` do crona.
-Serwer dodatkowo odświeża bazę w tle przy starcie, jeśli minęło 20 godzin. O awarii źródła ostrzega każda odpowiedź
+Serwer dodatkowo odświeża bazę w tle przy starcie i raz dziennie. Jeśli bazy nie ma, sam pobierze gotową. O awarii źródła ostrzega każda odpowiedź
 narzędzi. Wybrane źródła odświeżysz przez np. `uv run prawo.py Sejm GIS`.
 
 ## Co jest w bazie

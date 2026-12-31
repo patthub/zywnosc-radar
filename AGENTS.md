@@ -40,7 +40,15 @@ Connect only the client the user wants. If you are that client, connect yourself
 
 - `podlacz.py` keeps other settings and makes a backup. Do not rewrite these config files by hand.
 - Ask the user to quit Claude Desktop before you run it: an open app may overwrite the file.
-- ChatGPT in the browser cannot reach local servers. Do not expose this server to the internet as a workaround.
+- ChatGPT in the browser cannot reach local servers. For browser or phone access use a hosted
+  copy (below).
+
+### Hosted copy (Docker)
+
+For a home server or VPS, or when the user cannot install anything on their computer. Steps are in README.md, section
+"Własny serwer (Docker)". Run `docker compose up -d` on the server, wait for "Baza gotowa" in the logs, expose port 8000
+through a tunnel, and add `https://<address>/mcp` as a custom connector. The endpoint is public and has no login, so ask the
+user before you open the tunnel. Keep the `127.0.0.1` port binding and do not add private documents to that database.
 
 Then ask the user to restart the client. A running session usually does not see a new server.
 
