@@ -8,8 +8,12 @@ commands from README.md instead.
 
 1. Check `uv --version`. If uv is missing, tell the user and ask before installing it:
    https://docs.astral.sh/uv/getting-started/installation/
-2. Work in the folder that contains this file. The path must stay stable, because client configs store it.
-3. Build the database. Tell the user first: the first run takes about 1.5 hours, uses about 4 CPU cores and
+2. Unless you are already inside the repository, ask where to put it, or propose the home folder. The path must stay
+   stable, because client configs store it.
+   ```bash
+   git clone https://github.com/patthub/zywnosc-radar.git && cd zywnosc-radar
+   ```
+3. Build the database. Tell the user first: the first run takes about 2 hours, uses about 4 CPU cores and
    downloads a 0.5 GB model plus the sources. Run it in the background. If it is interrupted, run it again: it continues where it stopped.
    ```bash
    uv run prawo.py
@@ -40,7 +44,7 @@ Then ask the user to restart the client. A running session usually does not see 
 ## Verify
 
 After the restart, call `pobierz_artykul` with `akt="32011R1169"` and `oznaczenie="art. 9"`. Expect the article text and an
-EUR-Lex link. If the server does not start, run `uv run --directory <folder> server.py` and read stderr. Claude Desktop
+EUR-Lex link. Five tools should be listed: `szukaj`, `pobierz_artykul`, `co_nowego`, `szukaj_w_rejestrze`, `pestycydy`. If the server does not start, run `uv run --directory <folder> server.py` and read stderr. Claude Desktop
 logs on macOS: `~/Library/Logs/Claude/mcp-server-zywnosc-radar.log`.
 
 ## Optional: daily updates
@@ -53,7 +57,9 @@ system, so run it only if they agree. `./codziennie.sh stop` removes it.
 - Search with `szukaj`, then read the whole provision with `pobierz_artykul` before you answer. Cite the link.
 - Food is governed by EU and Polish law in parallel. Check both (`status="prawo UE"`, `status="prawo PL"`) and say which rule
   comes from where. EU regulations apply directly; penalties and competent authorities are mostly in Polish acts.
-- `status` separates binding law from drafts, guidelines, case law and news. Never present the latter as binding law.
+- `status` separates binding law from drafts, guidelines, case law, news and science ("nauka"). Never present the latter as binding law.
+- Health claims, novel food status and RASFF alerts: `szukaj_w_rejestrze`, with English keywords. Pesticide residue limits: `pestycydy`
+  (live data), not the stored text of Regulation 396/2005. If several products match, check the group.
 - Read the notes (`uwagi`): they say when an act applies and which amendments the stored text does not include yet.
 - Long annexes come in parts: use the `czesc` parameter.
 - Pass on warnings about outdated data. If the database has no answer, say so.
@@ -63,5 +69,5 @@ system, so run it only if they agree. `./codziennie.sh stop` removes it.
 
 - Acts, feeds, gov.pl sections and the topic filter are at the top of `prawo.py`. Run `uv run test_prawo.py` after every change.
 - Respect robots.txt. Do not automate downloads from RCL, the NSA search or UOKiK, and do not turn off TLS verification.
-  Keep the pauses for food.ec.europa.eu: it answers 429 to faster crawling.
+  Keep the pauses for food.ec.europa.eu (429) and wetgiw.gov.pl (503): both reject faster crawling.
 - Do not commit `prawo.db` or PDF files.

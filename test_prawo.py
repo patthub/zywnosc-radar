@@ -156,6 +156,78 @@ def test_balance():
     assert prawo.balanced([1, 2], ["prawo UE"] * 2, 6) == [1, 2]
 
 
+def test_registers():
+    """Rejestry: łączenie wierszy, szukanie wszystkich słów, zły wybór produktu i puste MRL_DISPLAY."""
+    with tempfile.TemporaryDirectory() as tmp, prawo.closing(prawo.connect(Path(tmp) / "t.db")) as db:
+        products = {"PL": ["OWOCE", "b) truskawki", "Napary", "Truskawka"], "EN": ["FRUITS", "(b) strawberries", "Infusions", "Strawberry"]}
+        parents, codes = [None, 1, None, 3], ["01", "0152000", "06", "0632010"]
+        limits = [{"PESTICIDE_RESIDUE_NAME": "Captan", "MRL_VALUE": "1.50", "MRL_LOD": None, "MRL_DISPLAY": None, "MRL_FOOTNOTE": None},
+                  {"PESTICIDE_RESIDUE_NAME": "Glyphosate", "MRL_VALUE": "0.10", "MRL_LOD": "*", "MRL_DISPLAY": "0.1*", "MRL_FOOTNOTE": None}]
+        sante = prawo.sante
+        prawo.sante = lambda path, language=None, **_: limits if not language else [
+            {"product_id": i + 1, "product_parent_id": parents[i], "product_code": codes[i], "product_name": n} for i, n in enumerate(products[language])]
+        try:
+            prawo.sync_products(db, True)
+            assert prawo.pesticide_limits(2) == [("Captan", "1.5", ""), ("Glyphosate", "0.1*", "")]
+        finally:
+            prawo.sante = sante
+        for query in ("truskawki", "strawberry"):
+            best, _ = prawo.find_products(db, query)
+            assert [(p["code"], p["group"]) for p in best] == [("0152000", "OWOCE / FRUITS"), ("0632010", "Napary / Infusions")], query
+        assert prawo.find_products(db, "rower") == ([], [])
+
+        rows = [("1", "", "u", "Vitamin B12 contributes to immunity", "Copper"), ("2", "", "u", "Vitamin C contributes to immunity", "")]
+        prawo.save_register(db, "oświadczenia zdrowotne", rows)
+        exact, found = prawo.search_register(db, "oświadczenia zdrowotne", "vitamin C immunity")
+        assert exact and [r["id"] for r in found] == ["2"]
+        exact, found = prawo.search_register(db, "oświadczenia zdrowotne", "vitamin C unicorn")
+        assert not exact and found
+        try:
+            prawo.save_register(db, "oświadczenia zdrowotne", rows[:1])
+            raise RuntimeError("ucięty rejestr nie może zastąpić pełnego")
+        except ValueError:
+            pass
+        novel = dict.fromkeys(("description", "synonyms", "common_name", "novel_food_status_desc"))
+        novel |= {"policy_item_code": "N", "novel_food_name": "Withania"}
+        text = prawo.novel_rows([novel | {"part_of_novel_food": "Root", "novel_food_status": "Not novel in food"},
+                                 novel | {"part_of_novel_food": "Leaf", "novel_food_status": "Novel food"}])[0][4]
+        assert "(Root): Not novel in food" in text and "(Leaf): Novel food" in text
+
+
+def test_giw_news():
+    markup = """<li><span class="aktualnosc-data">2026-10-21</span> <h3> <a href="main/aktualnosci/Mleko/idn:7" title="x"> Mleko </a> </h3>
+        <p>Zajawka.</p> </li>"""
+    assert prawo.giw_news(markup) == {"https://www.wetgiw.gov.pl/main/aktualnosci/Mleko/idn:7": ("2026-10-21", "Mleko", "Zajawka.")}
+
+
+def test_giw_resume():
+    """Przerwane pierwsze pobieranie dobiera starsze wpisy, mimo że pierwsza strona listy jest już znana."""
+    item = lambda n, day: (f'<li><span class="aktualnosc-data">{day}</span> <h3><a href="main/aktualnosci/a/idn:{n}">Mleko {n}</a></h3></li>')
+    pages = {1: item(1, "2026-02-01"), 2: item(2, "2026-01-01"), 3: item(3, "2020-01-01")}
+    get, sleep, news, seen = prawo.get, prawo.time.sleep, prawo.GIW_NEWS, []
+
+    def fake(url, **_):
+        seen.append(url)
+        if "/st:" in url:
+            return pages[int(url.split(":")[-1])].encode()
+        return b"" if "idn:" not in url else b"<h1>Mleko</h1> Tresc komunikatu"  # pusta strona: uszkodzona odpowiedź
+
+    with tempfile.TemporaryDirectory() as tmp, prawo.closing(prawo.connect(Path(tmp) / "t.db")) as db:
+        prawo.get, prawo.time.sleep, prawo.GIW_NEWS = fake, lambda s: None, ["main/aktualnosci"]
+        prawo_pages, prawo.GIW_PAGES = prawo.GIW_PAGES, ["strona"]
+        try:
+            first = prawo.GIW + "main/aktualnosci/a/idn:1"
+            prawo.save_doc(db, True, first, "GIW", "komunikat", "Mleko 1", first, "2026-02-01")
+            prawo.save_units(db, first, "v", prawo.chunks("Tresc"))
+            prawo.sync_giw(db, True)
+            assert [r[0][-1] for r in db.execute("SELECT id FROM docs ORDER BY id")] == ["1", "2"]
+            seen.clear()
+            prawo.sync_giw(db, False)
+            assert not any(u.endswith("st:2") for u in seen)
+        finally:
+            prawo.get, prawo.time.sleep, prawo.GIW_NEWS, prawo.GIW_PAGES = get, sleep, news, prawo_pages
+
+
 def test_changes():
     """Zmiana przepisu daje zdarzenie i zostawia archiwum; ucięty tekst nie nadpisuje bazy."""
     with tempfile.TemporaryDirectory() as tmp, prawo.closing(prawo.connect(Path(tmp) / "t.db")) as db:
