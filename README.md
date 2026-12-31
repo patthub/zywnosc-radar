@@ -13,19 +13,31 @@ Przykładowe pytania:
 - Czy mogę napisać na opakowaniu „wspiera odporność”?
 - Jaka kara grozi za wprowadzenie do obrotu zafałszowanego artykułu rolno-spożywczego?
 - Co nowego w prawie żywnościowym w ostatnim miesiącu?
+- Jaki jest limit kaptanu w truskawkach?
+- Jakie były ostatnie alerty RASFF dotyczące drobiu z Polski?
+
+## Najprościej: poproś model
+
+Jeśli używasz agenta z dostępem do terminala (Claude Code, Codex, Gemini CLI, Copilot, Cursor), wklej mu:
+
+> Zainstaluj i podłącz serwer MCP z https://github.com/patthub/zywnosc-radar. Postępuj według pliku AGENTS.md z tego repozytorium.
+
+Instrukcja dla modeli jest w [AGENTS.md](AGENTS.md): instalacja, podłączenie, sprawdzenie i zasady odpowiadania na pytania prawne.
+Poniżej to samo krok po kroku dla ludzi.
 
 ## Instalacja
 
 Potrzebujesz [uv](https://docs.astral.sh/uv/getting-started/installation/) (sam pobierze Pythona) i ok. 2 GB miejsca.
-W folderze projektu:
 
 ```bash
+git clone https://github.com/patthub/zywnosc-radar.git
+cd zywnosc-radar
 uv run prawo.py
 ```
 
-Polecenie pobiera źródła, buduje bazę i pobiera model językowy (ok. 0,5 GB). Pierwsze uruchomienie trwa ok. 1,5 godziny:
-ok. 20 minut pobierania i ponad godzinę indeksowania ok. 80 tys. fragmentów. Możesz je przerwać i wznowić tym samym
-poleceniem. Akty bazowe są indeksowane najpierw, więc pytać można wcześniej. Kolejne aktualizacje trwają ok. 15 minut.
+Ostatnie polecenie pobiera źródła, buduje bazę i pobiera model językowy (ok. 0,5 GB). Pierwsze uruchomienie trwa ok. 2 godzin:
+ok. pół godziny pobierania i ok. 1,5 godziny indeksowania prawie 100 tys. fragmentów. Możesz je przerwać i wznowić tym samym
+poleceniem. Akty bazowe są indeksowane najpierw, więc pytać można wcześniej. Kolejne aktualizacje trwają ok. 10 minut.
 
 ## Podłączenie do modeli
 
@@ -111,6 +123,8 @@ Zapytaj: „Użyj zywnosc-radar i pokaż art. 9 rozporządzenia 1169/2011”. Od
 | `szukaj` | Szuka po słowach i po znaczeniu, najpierw przepisy (UE i polskie), potem inne źródła |
 | `pobierz_artykul` | Zwraca pełny tekst artykułu, motywu lub załącznika; długie załączniki częściami |
 | `co_nowego` | Pokazuje nowości i zmiany z wybranej liczby dni, osobno dla prawa UE i polskiego |
+| `szukaj_w_rejestrze` | Alerty RASFF, oświadczenia zdrowotne, katalog nowej żywności; pytania po angielsku |
+| `pestycydy` | Obowiązujące limity pozostałości pestycydów dla produktu, na żywo z bazy Komisji |
 
 ## Aktualizacja
 
@@ -119,34 +133,75 @@ Na Linuksie dodaj `uv run --directory /ścieżka/do/zywnosc-radar prawo.py` do c
 Serwer dodatkowo odświeża bazę w tle przy starcie, jeśli minęło 20 godzin. O awarii źródła ostrzega każda odpowiedź
 narzędzi. Wybrane źródła odświeżysz przez np. `uv run prawo.py Sejm GIS`.
 
+## Co jest w bazie
+
+Stan na 31 grudnia 2026 r. Bazę budujesz u siebie, więc Twoje liczby będą się trochę różnić.
+
+**4549 dokumentów**, 73 mln znaków, 97,5 tys. przeszukiwanych fragmentów, plik 760 MB:
+
+| Rodzaj | Dokumenty | Znaki (mln) | Skąd |
+|---|---:|---:|---|
+| Prawo UE | 818 | 19,6 | Cellar / EUR-Lex; w tym 38 aktów bazowych |
+| Prawo polskie | 247 | 4,0 | API Sejmu; w tym 16 aktów bazowych |
+| Orzecznictwo UE | 185 | 9,1 | Cellar / EUR-Lex |
+| Orzecznictwo polskie | 150 | 7,6 | SAOS |
+| Projekty UE | 27 | 4,1 | Cellar / EUR-Lex |
+| Projekty polskie | 70 | 4,1 | wykaz prac rządu (57), druki sejmowe (13) |
+| Wytyczne UE | 132 | 11,7 | DG SANTE (83), EUR-Lex (49) |
+| Wytyczne polskie | 97 | 2,3 | GIS (54), IJHARS (21), GIW (20), Ministerstwo Rolnictwa (2) |
+| Dokumenty UE | 130 | 2,1 | strony DG SANTE (99), EUR-Lex (31) |
+| Komunikaty | 510 | 1,6 | IJHARS (328), GIS (89), GIW (77), Komisja (8), Ministerstwo Rolnictwa (6), EFSA (2) |
+| Nauka | 2183 | 7,3 | opinie EFSA (2043) i Europe PMC (53) jako streszczenia, Przegląd Prawa Rolnego (87) z pełnym tekstem |
+
+161 z 818 aktów UE ma tylko tytuł i link. To głównie akty zmieniające, których treść jest w tekstach skonsolidowanych.
+
+**Rejestry** (osobno, 37,2 tys. pozycji):
+
+| Rejestr | Pozycje | Zakres |
+|---|---:|---|
+| RASFF | 33 899 | alerty od 2 stycznia 2020 r., w tym 2419 o produktach pochodzących z Polski |
+| Oświadczenia zdrowotne | 2337 | 269 dozwolonych, 2067 odrzuconych, 1 cofnięte |
+| Katalog nowej żywności | 1005 | status składników według Komisji |
+
+Limity pestycydów nie są zapisywane: baza ma nazwy 381 pozycji (produktów i ich grup), a `pestycydy` odczytuje limity na żywo.
+
 ## Źródła
 
 **Unia Europejska**
 
 - **Cellar (Urząd Publikacji UE):** 38 aktów bazowych w wersji skonsolidowanej (lista `EU_ACTS` w `prawo.py`), a także
   obowiązujące akty, wyroki TSUE i opinie rzeczników, wytyczne i projekty, które je cytują lub mają za podstawę prawną
-- **Komisja Europejska (DG SANTE):** strony i wytyczne w PDF, aktualności; **EFSA:** aktualności i streszczenia opinii
+- **Komisja Europejska (DG SANTE):** strony i wytyczne w PDF, aktualności; **EFSA:** aktualności i streszczenia opinii od 2018 r.
+- **Rejestry DG SANTE** (narzędzie `szukaj_w_rejestrze`): alerty RASFF od 2020 r., oświadczenia zdrowotne, katalog nowej żywności
+- **Baza pestycydów UE** (narzędzie `pestycydy`): obowiązujące limity pozostałości, pobierane na żywo przy każdym pytaniu
 
 **Polska**
 
 - **API Sejmu:** 10 ustaw i 6 rozporządzeń bazowych (lista `PL_ACTS`), pozostałe obowiązujące rozporządzenia wykonawcze i inne akty o żywności,
   druki sejmowe z uzasadnieniami i przebieg prac
 - **Wykaz prac legislacyjnych rządu:** projekty przed skierowaniem do Sejmu
-- **GIS** (ostrzeżenia, aktualności, wyjaśnienia) i **IJHARS** (aktualności, wyjaśnienia) od 2024 r.;
+- **GIS** (ostrzeżenia, aktualności, wyjaśnienia) i **IJHARS** (aktualności, wyjaśnienia), aktualności najdalej od 2024 r.;
   **Ministerstwo Rolnictwa:** najnowsze aktualności, bo starszych strona nie udostępnia
+- **GIW:** instrukcje i wytyczne Głównego Lekarza Weterynarii, wyjaśnienia i aktualności o żywności od 2024 r.
 - **SAOS:** orzeczenia sądów powszechnych
+
+**Nauka** (status „nauka”, nigdy nie jest prawem)
+
+- **Przegląd Prawa Rolnego (UAM):** artykuły o żywności z pełnym tekstem, na licencjach Creative Commons
+- **Europe PMC:** streszczenia otwartych artykułów o unijnym prawie żywnościowym, po angielsku
 
 Własne PDF-y (np. wytyczne branżowe) zapisz w folderze `wytyczne` i uruchom `uv run prawo.py Pliki`.
 
 ## Ograniczenia
 
 - Tekst może nie obejmować najnowszych zmian. Mówią o tym uwagi przy każdym akcie („UWAGA: tekst w bazie nie uwzględnia…”).
-- **Pozostałości pestycydów (rozp. 396/2005):** Cellar ma tekst HTML tylko starszej konsolidacji. Aktualne limity sprawdzaj
-  w [bazie pestycydów UE](https://food.ec.europa.eu/plants/pesticides/eu-pesticides-database_en).
+- **Pozostałości pestycydów (rozp. 396/2005):** tekst rozporządzenia w bazie jest ze starszej konsolidacji, bo nowszej nie ma w HTML.
+  Limity podaje `pestycydy`; to narzędzie wymaga internetu i nie pokazuje limitów, które dopiero zaczną obowiązywać.
+- Rejestry są po angielsku. Katalog nowej żywności ma charakter informacyjny.
 - Tabele z limitami są zapisane wierszami, komórki rozdziela „|”. Przy ważnych liczbach sprawdź oryginał pod linkiem.
 - Polskie akty pochodzą z PDF: tabele w załącznikach rozporządzeń mogą mieć pomieszane kolumny.
 - Brakuje orzeczeń NSA i WSA (ich serwis zabrania automatom wyszukiwania), a to one oceniają decyzje sanepidu i IJHARS.
-- Brakuje UOKiK (`robots.txt` wyklucza boty AI), RCL (blokuje automaty), zgłoszeń RASFF i weterynarii (GIW).
+- Brakuje UOKiK (`robots.txt` wyklucza boty AI), RCL (blokuje automaty).
 - Akty czysto zmieniające mają tylko tytuł i link, bo ich treść jest w tekstach skonsolidowanych.
 - Temat rozpoznają słowa kluczowe, więc wśród nowości trafiają się wpisy poboczne.
 - To narzędzie do wyszukiwania źródeł, nie porada prawna.

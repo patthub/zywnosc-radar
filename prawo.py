@@ -109,6 +109,30 @@ GUIDANCE_PL = {
     "Wyjaśnienia IJHARS": ["ijhars/jakosc-handlowa", "ijhars/rolnictwo-ekologiczne"],
     "Wyjaśnienia MRiRW": ["rolnictwo/bezpieczenstwo-zywnosci"],
 }
+# Główny Inspektorat Weterynarii: strony z wyjaśnieniami i instrukcjami w PDF, dalej listy aktualności
+GIW = "https://www.wetgiw.gov.pl/"
+GIW_PAGES = ["publikacje/bezpieczenstwo-zywnosci-pochodzenia-zwierzecego", "nadzor-weterynaryjny/rzeznie-rolnicze",
+             "handel-eksport-import/rolniczy-handel-detaliczny", "handel-eksport-import/sprzedaz-bezposrednia",
+             "handel-eksport-import/dzialalnosc-marginalna-lokalna-i-ograniczona", "nadzor-weterynaryjny/uboj-na-wlasny-uzytek",
+             "handel-eksport-import/informacja-o-lancuchu-zywnosciowym",
+             "inspekcja-weterynaryjna/zasady-przeprowadzania-kontroli-urzedowych"]
+GIW_NEWS = ["main/aktualnosci", "main/komunikaty"]
+# Rejestry DG SANTE: ścieżka API i parametry
+SANTE = "https://api.datalake.sante.service.ec.europa.eu/"
+REGISTERS = {
+    "RASFF": ("rasff/irasff-general-info-view", {"api-version": "v1.2"}),
+    "oświadczenia zdrowotne": ("health-claims/health-claims-list-details", {"api-version": "v2.0"}),
+    "nowa żywność": ("novel-food-catalog/novel-food-catalog-list", {"api-version": "v2.0"}),
+}
+# Artykuły naukowe z Europe PMC (streszczenia otwartych publikacji)
+SCIENCE = {
+    "Opinie EFSA (archiwum)": 'JOURNAL:"EFSA J"',
+    "Artykuły naukowe": '(TITLE_ABS:"food law" OR TITLE_ABS:"food legislation" OR TITLE_ABS:"novel food regulation" '
+                        'OR TITLE_ABS:"food supplement legislation" OR TITLE_ABS:"1169/2011" OR TITLE_ABS:"1924/2006" '
+                        'OR TITLE_ABS:"2015/2283" OR TITLE_ABS:"178/2002") AND (TITLE_ABS:"European Union" OR TITLE_ABS:EU '
+                        'OR TITLE_ABS:Poland) NOT JOURNAL:"EFSA J"',
+}
+PPR = "https://pressto.amu.edu.pl/index.php/ppr/"  # Przegląd Prawa Rolnego
 # nabory EFSA, tabele statystyczne i listy adresowe
 GUIDANCE_PL_SKIP = {"/web/gis/efsa3", "/web/ijhars/dane-o-rolnictwie-ekologicznym", "/web/ijhars/jednostki-certyfikujace"}
 # Działy serwisu Komisji (DG SANTE), z których bierzemy strony i wytyczne w PDF
@@ -219,6 +243,10 @@ def strip_tags(markup):
     markup = re.sub(r"(?s)<(script|style)\b.*?</\1>|</?em>", "", markup)
     markup = re.sub(r"</?(?:%s)\b[^>]*>" % "|".join(BLOCKS), "\n", markup)
     return clean(html.unescape(re.sub(r"<[^>]+>", " ", markup)))
+
+
+def one_line(markup):
+    return re.sub(r"\s+", " ", strip_tags(markup))
 
 
 def pl_date(text):
@@ -445,6 +473,8 @@ CREATE INDEX IF NOT EXISTS units_doc ON units(doc, current, ref);
 CREATE TABLE IF NOT EXISTS chunks(id INTEGER PRIMARY KEY, unit INTEGER, head TEXT, text TEXT, vec BLOB);
 CREATE INDEX IF NOT EXISTS chunks_unit ON chunks(unit);
 CREATE VIRTUAL TABLE IF NOT EXISTS fts USING fts5(head, body);
+CREATE VIRTUAL TABLE IF NOT EXISTS registry USING fts5(
+  register UNINDEXED, id UNINDEXED, day UNINDEXED, url UNINDEXED, title, body);
 CREATE TABLE IF NOT EXISTS events(day TEXT, doc TEXT, what TEXT);
 CREATE TABLE IF NOT EXISTS skipped(url TEXT PRIMARY KEY);
 CREATE TABLE IF NOT EXISTS runs(source TEXT PRIMARY KEY, last_ok TEXT, error TEXT);
@@ -873,7 +903,7 @@ def sync_feed(db, source, url, baseline):
         except (TypeError, ValueError):
             day = today()
         opinion = "onlinelibrary.wiley.com" in link
-        save_doc(db, baseline, link, "EFSA" if source == "Opinie EFSA" else source, "dokument UE" if opinion else "komunikat",
+        save_doc(db, baseline, link, "EFSA" if source == "Opinie EFSA" else source, "nauka" if opinion else "komunikat",
                  title, link, day, summary=summary[:3000],
                  notes="Opinia naukowa: baza ma streszczenie, pełny tekst pod linkiem." if opinion else "")
         # EFSA Journal i centrum prasowe Komisji nie oddają treści automatom: zostaje streszczenie
@@ -1051,6 +1081,210 @@ def sync_news(db, source, paths, baseline):
             first += 8
 
 
+def giw_get(urls, parse=lambda data: data):
+    """Pojedynczo i z przerwą: przy równoległym pobieraniu serwis GIW odpowiada 503. Uszkodzoną stronę pomija."""
+    for url in urls:
+        yield from fetch_all(lambda u: parse(get(urllib.parse.quote(u, safe=":/%,"), timeout=120)), [url])
+        time.sleep(1)
+
+
+def sync_giw(db, baseline):
+    """Weterynaria: instrukcje i wytyczne Głównego Lekarza Weterynarii oraz aktualności o żywności."""
+    pdfs = {}
+    content = lambda data: (lambda markup: markup[markup.index("<h1"):].split("/printpage", 1)[0])(data.decode())
+    for url, main in giw_get([GIW + p for p in GIW_PAGES], content):  # treść zmienia się bez zmiany adresu
+        title = strip_tags(main.split("</h1>")[0])
+        for path, label in re.findall(r'(?s)<a[^>]*href="([^"]*download/[^"]+\.pdf)"[^>]*>(.*?)</a>', main):
+            label = one_line(label)
+            pdfs.setdefault(urllib.parse.urljoin(GIW, html.unescape(path)), (re.split(r"\s+[\d.]+ ?[KM]B\b", label)[0], url))
+        text = strip_tags(re.sub(r"(?s)<a[^>]*download/.*?</a>", "", main))
+        text = re.sub(r"(?m)^(?:ilość pobrań.*|\d{4}-\d\d-\d\d \d\d:\d\d|[\d.]+ ?[KM]B|\.?(?:pdf|zip|docx?|pptx?))\n?", "", text)
+        if len(text) > 400:
+            save_doc(db, baseline, url, "GIW", "wytyczne PL", title, url, "")
+            save_units(db, url, "treść strony", chunks(text))
+            db.commit()
+    todo = [u for u in pdfs if not has_text(db, u) and not is_skipped(db, u)]
+    for url, data in giw_get(todo):
+        label, page = pdfs[url]
+        body = clean(pdf_text(data)) if data[:4] == b"%PDF" else ""
+        if len(body) < 500:  # skan bez warstwy tekstowej
+            db.execute("INSERT OR IGNORE INTO skipped VALUES(?)", (url,))
+            continue
+        year = re.search(r"20[012]\d", label)
+        save_doc(db, baseline, url, "GIW", "wytyczne PL", label or url.split("/")[-1], url,
+                 f"{year[0]}-01-01" if year else "", notes=f"Plik ze strony {page}")
+        save_units(db, url, "pełny tekst PDF", chunks(body))
+        db.commit()
+    for section in GIW_NEWS:
+        for page in range(1, 100):
+            items = giw_news(get(f"{GIW}{section}/st:{page}").decode())
+            if not items and page == 1:
+                raise ValueError(f"{section}: zmienił się układ strony")
+            new = {u: i for u, i in items.items() if i[0] >= ARCHIVE_FROM and not has_text(db, u) and not is_skipped(db, u)}
+            wanted_items = {u: i for u, i in new.items() if on_topic(*i[1:])}
+            db.executemany("INSERT OR IGNORE INTO skipped VALUES(?)", [(u,) for u in new if u not in wanted_items])
+            db.commit()
+            for url, text in giw_get(wanted_items, lambda data: page_text(data.decode(), '<div class="stopka-nav')):
+                day, title, lead = wanted_items[url]
+                save_doc(db, baseline, url, "GIW", "komunikat", title, url, day, summary=lead)
+                save_units(db, url, "komunikat", chunks(text))
+                db.commit()
+            time.sleep(1)
+            # dalej są już tylko znane albo zbyt stare; przerwane pierwsze pobieranie musi dojść do końca listy
+            if not new and not baseline or all(i[0] < ARCHIVE_FROM for i in items.values()):
+                break
+
+
+def giw_news(markup):
+    """{adres: (data, tytuł, zajawka)} z listy aktualności GIW."""
+    out = {}
+    for day, path, title, lead in re.findall(
+            r'(?s)<span class="aktualnosc-data">([\d-]{10})</span>\s*<h3>\s*<a href="([^"]+/idn:\d+)"[^>]*>(.*?)</a>\s*</h3>(.*?)</li>', markup):
+        out[urllib.parse.urljoin(GIW, path)] = day, strip_tags(title), strip_tags(lead)
+    return out
+
+
+def sync_science(db, source, query, baseline):
+    """Streszczenia z Europe PMC. Pełne teksty są pod linkiem: tysiące opinii zasłoniłyby przepisy."""
+    base = "https://www.ebi.ac.uk/europepmc/webservices/rest/search?"
+    cursor, seen = "*", 0
+    while True:
+        page = get_json(base + urllib.parse.urlencode({
+            "query": f"({query}) AND OPEN_ACCESS:y AND FIRST_PDATE:[{DOCS_FROM} TO 2099-12-31]",
+            "format": "json", "resultType": "core", "pageSize": 1000, "cursorMark": cursor}))
+        items = page["resultList"]["result"]
+        seen += len(items)
+        for a in items:
+            title, abstract = (one_line(html.unescape(a.get(k) or "")) for k in ("title", "abstractText"))
+            if not a.get("doi") or not abstract or title.startswith("RETRACTED") or not on_topic(title, abstract):
+                continue
+            efsa = a["doi"].startswith("10.2903/")
+            url = ("https://efsa.onlinelibrary.wiley.com/doi/" if efsa else "https://doi.org/") + a["doi"]
+            journal = a.get("journalInfo", {}).get("journal", {}).get("title", "")
+            save_doc(db, baseline, url, "EFSA" if efsa else "Europe PMC", "nauka", title, url, a["firstPublicationDate"],
+                     summary=abstract[:3000], notes="Opinia naukowa: baza ma streszczenie, pełny tekst pod linkiem." if efsa else
+                     f"{a.get('authorString', '')[:200]} {journal}. Baza ma streszczenie, pełny tekst pod linkiem.")
+        cursor = page.get("nextCursorMark")
+        if len(items) < 1000 or not cursor:
+            break
+        db.commit()
+    if not seen:
+        raise ValueError("Europe PMC nie zwrócił żadnych publikacji")
+
+
+def sync_ppr(db, baseline):
+    """Przegląd Prawa Rolnego (UAM): artykuły o żywności na licencji Creative Commons, z pełnym tekstem."""
+    records, query = [], "metadataPrefix=oai_dc"
+    while query:
+        page = get(f"{PPR}oai?verb=ListRecords&{query}").decode()
+        records += page.split("<record>")[1:]
+        token = re.search(r"<resumptionToken[^>]*>([^<]+)<", page)
+        query = token and "resumptionToken=" + urllib.parse.quote(token[1])
+    if not records:
+        raise ValueError("czasopismo nie zwróciło żadnych artykułów")
+    todo = {}
+    for r in records:
+        field = lambda name, attrs="": [html.unescape(x).strip() for x in
+                                        re.findall(rf"(?s)<dc:{name}[^>]*{attrs}[^>]*>(.*?)</dc:{name}>", r)]
+        titles, link = field("title"), re.search(r"/article/view/(\d+)/(\d+)", r)
+        summary = "\n".join(dict.fromkeys(strip_tags(d) for d in field("description")))
+        if not titles or not link or "creativecommons.org" not in r or not on_topic(" ".join(titles), summary):
+            continue
+        url = f"{PPR}article/view/{link[1]}"
+        title = (field("title", 'xml:lang="pl') or titles)[0]
+        save_doc(db, baseline, url, "Przegląd Prawa Rolnego", "nauka", one_line(title), url, (field("date") or [""])[0],
+                 summary=summary[:3000], notes=f"Autor: {', '.join(dict.fromkeys(field('creator')))}. Licencja: {(field('rights') or [''])[-1]}")
+        if not has_text(db, url) and not is_skipped(db, url):
+            todo[url] = f"{PPR}article/download/{link[1]}/{link[2]}"
+    db.commit()
+    for url, data in fetch_all(lambda u: get(todo[u], timeout=120), todo):
+        body = clean(pdf_text(data)) if data[:4] == b"%PDF" else ""
+        if len(body) < 1500:
+            db.execute("INSERT OR IGNORE INTO skipped VALUES(?)", (url,))
+        else:
+            save_units(db, url, "pełny tekst PDF", chunks(body))
+        db.commit()
+
+
+def sante(path, **params):
+    """Wszystkie strony wyniku z API DG SANTE. Parametr $filter serwer ignoruje, więc bierzemy całość."""
+    url, out = SANTE + path + "?" + urllib.parse.urlencode({"format": "json", "$first": 10000, **params}), []
+    while url:
+        page = json.loads(get(url, timeout=120))
+        out += page["value"]
+        url = (page.get("nextLink") or "").replace(" ", "%20")
+    return out
+
+
+def sync_register(db, name):
+    path, params = REGISTERS[name]
+    rows = {"RASFF": rasff_rows, "oświadczenia zdrowotne": claim_rows, "nowa żywność": novel_rows}[name](sante(path, **params))
+    save_register(db, name, rows)
+
+
+def sync_products(db, baseline):
+    """Nazwy produktów z bazy pestycydów. Same limity `pestycydy` pobiera na żywo."""
+    names = {}
+    for language in ("PL", "EN"):
+        for p in sante("sante/pesticides/pesticide-residues-products", language=language, **{"api-version": "v3.0"}):
+            names.setdefault(p["product_id"], []).append(p)
+    title = lambda id: " / ".join(dict.fromkeys(re.sub(r"^\(?\w\) ", "", x["product_name"]) for x in names[id]))
+    save_register(db, "produkty", [
+        # ta sama nazwa bywa w dwóch grupach (truskawka: owoc i napar z liści), więc grupa jest potrzebna w odpowiedzi
+        (id, "", p[0]["product_code"], title(id), (title(p[0]["product_parent_id"]) if p[0]["product_parent_id"] in names else "") + "\n"
+         + ", ".join(x[k] for x in p for k in ("product_scientific_names", "product_synonym_names") if x.get(k)))
+        for id, p in names.items()])
+
+
+def save_register(db, name, rows):
+    """Podmienia cały rejestr. Wiersz: (id, data, adres, tytuł, treść)."""
+    old = db.execute("SELECT count(*) FROM registry WHERE register=?", (name,)).fetchone()[0]
+    if not rows or len(rows) < 0.8 * old:
+        raise ValueError(f"{name}: serwer oddał {len(rows)} pozycji zamiast ok. {old}, zostawiam stare")
+    db.execute("DELETE FROM registry WHERE register=?", (name,))
+    db.executemany("INSERT INTO registry(register, id, day, url, title, body) VALUES(?,?,?,?,?,?)", [(name, *r) for r in rows])
+
+
+def labelled(row, labels):
+    """Wypełnione pola jako wiersze „etykieta: wartość”."""
+    return "\n".join(f"{label}: {one_line(str(row[key]))}" for key, label in labels.items() if row.get(key))
+
+
+def rasff_rows(rows):
+    labels = {"PRODUCT_NAME": "Produkt", "PRODUCT_CATEGORY_DESC": "Kategoria", "FINDING_NAME_CATEGORY": "Zagrożenie",
+              "RISK_DECISION_DESC": "Ryzyko", "NOTIFICATION_CLASSIFICAT_DESC": "Rodzaj", "NOTIFICATION_BASIS_DESC": "Podstawa",
+              "ORIGIN_COUNTRY_DESC": "Pochodzenie", "NOTIFYNG_COUNTRY_DESC": "Zgłosił", "DISTRIBUTION_COUNTRY_DESC": "Dystrybucja"}
+    return [(r["NOTIFICATION_REFERENCE"], r["NOTIF_DATE"][:10],
+             f"https://webgate.ec.europa.eu/rasff-window/screen/notification/{r['NOTIF_ID']}", (r["NOTIF_SUBJECT"] or "").strip(),
+             labelled(r, labels).replace(" *** ", ", ")) for r in rows]
+
+
+def claim_rows(rows):
+    labels = {"claim_status": "Status", "nutrient_subst_food_no_html": "Składnik", "claim_type": "Rodzaj",
+              "condition_of_use": "Warunki stosowania", "restrictions_of_use": "Ograniczenia",
+              "reasons_of_non_authorisation": "Powód odmowy", "health_relation": "Związek ze zdrowiem",
+              "legislation_reference": "Podstawa prawna", "efsa_question": "Opinia EFSA"}
+    # to samo oświadczenie powtarza się przy każdej opinii EFSA
+    return list({r["policy_item_code"]: (r["policy_item_code"], "", r["fip_url"], one_line(r["claim"] or ""),
+                                         labelled(r, labels)) for r in rows}.values())
+
+
+def novel_rows(rows):
+    labels = {"description": "Opis", "synonyms": "Synonimy", "common_name": "Nazwy zwyczajowe"}
+    items = {}
+    for r in rows:
+        item = items.setdefault(r["policy_item_code"], (strip_tags(r["novel_food_name"] or ""), {}))[1]
+        # wiersz to jedna nazwa zwyczajowa i jedna część rośliny; różne części mają różny status
+        status = f"{r['novel_food_status'] or 'brak'}. {one_line(r['novel_food_status_desc'] or '')}"
+        item.setdefault("Status", {})[f"Status ({r['part_of_novel_food'] or 'całość'}): {status}"] = None
+        for key, label in labels.items():
+            if r[key]:
+                item.setdefault(label, {})[one_line(r[key])] = None
+    return [(code, "", "https://ec.europa.eu/food/food-feed-portal/screen/novel-food-catalogue/search", name, "\n".join(
+        [*item["Status"], *(f"{label}: {', '.join(item[label])}" for label in labels.values() if label in item)]))
+        for code, (name, item) in items.items()]
+
+
 def sync_courts(db, baseline):
     """Orzeczenia sądów powszechnych z SAOS. Sądów administracyjnych SAOS nie ma, a NSA zabrania automatom szukania."""
     acts = re.compile(r"(?i)bezpieczeństwie\s+żywności\s+i\s+żywienia|jakości\s+handlowej\s+artykułów|178/2002|1169/2011|1924/2006"
@@ -1106,6 +1340,11 @@ def sync(only=()):
         jobs[name] = lambda db, baseline, n=name, h=hubs: sync_guidance_pl(db, n, h, baseline)
     for name, paths in NEWS.items():
         jobs[name] = lambda db, baseline, n=name, p=paths: sync_news(db, n, p, baseline)
+    for name, query in SCIENCE.items():
+        jobs[name] = lambda db, baseline, n=name, q=query: sync_science(db, n, q, baseline)
+    for name in REGISTERS:
+        jobs[f"Rejestr: {name}"] = lambda db, baseline, n=name: sync_register(db, n)
+    jobs |= {"Rejestr: produkty": sync_products, "GIW": sync_giw, "Przegląd Prawa Rolnego": sync_ppr}
     jobs |= {"Wytyczne KE": sync_guidance_eu, "Pliki": sync_files, "Rząd": sync_government,
              "Orzeczenia": sync_courts, "Indeks": index}
     errors = {}
@@ -1221,12 +1460,15 @@ def search(db, query, status=None, limit=8, others=4):
         score *= (0.75 if r["ref"].startswith("motyw") else 1) * (1 if r["name"] else 0.75)
         if score > best.get(r["unit"], (0, 0))[0]:
             best[r["unit"]] = (score, id)
-    law, other, per_doc = [], [], {}
+    law, other, per_doc, science = [], [], {}, 0
     for _, id in sorted(best.values(), reverse=True):
         r = rows[id]
         if r["status"].startswith("prawo"):
             law.append(id)
         elif per_doc.get(r["doc"], 0) < 2:  # najwyżej dwa fragmenty z jednego dokumentu
+            science += r["status"] == "nauka"
+            if r["status"] == "nauka" and science > 1 and not status:
+                continue  # tysiące opinii naukowych nie mogą wypchnąć wytycznych i orzeczeń
             per_doc[r["doc"]] = per_doc.get(r["doc"], 0) + 1
             other.append(id)
     # gdy filtr wyklucza prawo, inne źródła dostają cały limit
@@ -1234,6 +1476,46 @@ def search(db, query, status=None, limit=8, others=4):
     return [dict(db.execute(
         "SELECT u.*, c.text AS passage, d.name, d.title AS doc_title, d.status, d.url, d.date, d.state FROM chunks c "
         "JOIN units u ON u.id=c.unit JOIN docs d ON d.id=u.doc WHERE c.id=?", (id,)).fetchone()) for id in top]
+
+
+def search_register(db, name, query, limit=10):
+    """Pozycje rejestru ze wszystkimi słowami; gdy takich nie ma, z którymkolwiek. Puste pytanie: najnowsze."""
+    terms = [f'"{t}"' + "*" * (len(t) > 2) for t in stems(query)]  # „C” w „vitamin C” to całe słowo
+    order = "day DESC, " if name == "RASFF" else ""
+    if not terms:
+        return True, db.execute("SELECT * FROM registry WHERE register=? ORDER BY day DESC LIMIT ?", (name, limit)).fetchall()
+    for joiner, order in ((" AND ", order), (" OR ", "")):
+        rows = db.execute(f"SELECT * FROM registry WHERE registry MATCH ? AND register=? ORDER BY {order}bm25(registry, 0,0,0,0,3,1) "
+                          "LIMIT ?", (joiner.join(terms), name, limit)).fetchall()
+        if rows:
+            break
+    return joiner == " AND ", rows
+
+
+def find_products(db, query):
+    """(najlepsze, pozostałe) produkty z bazy pestycydów. Najlepszych jest kilka, gdy ta sama nazwa jest w różnych grupach."""
+    terms, found = stems(query), []
+    same = lambda a, b: a.startswith(b) or b.startswith(a) and len(a) > 3
+    hit = lambda words: all(any(same(w, t) for w in words) for t in terms)
+    for r in db.execute("SELECT id, url AS code, title, body FROM registry WHERE register='produkty'") if terms else ():
+        group, _, synonyms = r["body"].partition("\n")
+        names = [len(n) for n in map(stems, r["title"].split("/")) if hit(n)]
+        if names or hit(stems(synonyms)):
+            found.append((min(names, default=100), r["code"], {**r, "group": group}))
+    found.sort(key=lambda f: f[:2])
+    best = [p for score, _, p in found if score == found[0][0] < 100] or [p for *_, p in found[:1]]
+    return best[:4], [p for *_, p in found if p not in best[:4]]
+
+
+def pesticide_limits(product_id):
+    """[(substancja, limit, uwaga)] obowiązujące teraz dla produktu, prosto z bazy Komisji."""
+    rows = sante("sante/pesticides/product-current-mrl-all-residues", PRODUCT_ID=product_id, **{"api-version": "v3.0"})
+    out = {}
+    for r in rows:
+        # MRL_DISPLAY bywa puste, choć limit istnieje
+        limit = r["MRL_DISPLAY"] or (f"{float(r['MRL_VALUE']):g}{r['MRL_LOD'] or ''}" if r["MRL_VALUE"] else "brak liczby w bazie")
+        out[r["PESTICIDE_RESIDUE_NAME"], limit] = re.sub(r"\s+", " ", r["MRL_FOOTNOTE"] or "")
+    return [(name, limit, note) for (name, limit), note in sorted(out.items())]
 
 
 def warnings(db, max_age_days=3):
