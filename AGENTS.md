@@ -13,11 +13,14 @@ commands from README.md instead.
    ```bash
    git clone https://github.com/patthub/zywnosc-radar.git && cd zywnosc-radar
    ```
-3. Build the database. Tell the user first: the first run takes about 2 hours, uses about 4 CPU cores and
-   downloads a 0.5 GB model plus the sources. Run it in the background. If it is interrupted, run it again: it continues where it stopped.
+3. Download the ready database, then update it. Tell the user first: this downloads about 1 GB (database and language
+   model), and the update may take a while. Skip the download if `prawo.db` already exists, so you do not overwrite it.
    ```bash
+   curl -fL https://github.com/patthub/zywnosc-radar/releases/latest/download/prawo.db.gz -o prawo.db.gz && gunzip prawo.db.gz
    uv run prawo.py
    ```
+   Without the download, the second command builds everything from scratch: about 2 hours on about 4 CPU cores. Run it in
+   the background. If it is interrupted, run it again: it continues where it stopped.
    Every source prints `ok` or `BŁĄD`. Exit code 1 means at least one source failed. The rest still works: rerun only the
    failed ones, e.g. `uv run prawo.py Sejm GIS`, and report what still fails.
 4. Run `uv run test_prawo.py`. Every line should start with `ok`, apart from the search quality report.
