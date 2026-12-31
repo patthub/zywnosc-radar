@@ -63,21 +63,48 @@ claude mcp add --scope user zywnosc-radar -- uv run --directory "$PWD" server.py
 
 ### Claude Desktop
 
-Zamknij aplikację i uruchom w folderze projektu `uv run podlacz.py claude-desktop`. Skrypt zachowa inne ustawienia
-i zrobi kopię pliku. Możesz też zrobić to ręcznie: Settings → Developer → Edit Config otwiera plik `claude_desktop_config.json`. Dodaj:
+Zadziała na macOS i Windows. Serwer działa lokalnie, więc nie połączysz go z claude.ai w przeglądarce ani z telefonem.
 
-```json
-{
-  "mcpServers": {
-    "zywnosc-radar": {
-      "command": "/ścieżka/do/uv",
-      "args": ["run", "--directory", "/ścieżka/do/zywnosc-radar", "server.py"]
+1. Zainstaluj projekt i pobierz bazę według sekcji [Instalacja](#instalacja).
+2. Zamknij Claude Desktop całkowicie: na macOS `Cmd+Q`, na Windows ikona Claude przy zegarze → **Quit**. Samo zamknięcie okna nie wystarczy.
+3. W terminalu, w folderze projektu, uruchom:
+
+   ```bash
+   uv run podlacz.py claude-desktop
+   ```
+
+   Skrypt dopisze serwer do konfiguracji, zachowa inne ustawienia i zrobi kopię pliku.
+4. Uruchom Claude Desktop. Pod polem rozmowy kliknij **+** → **Connectors**. Na liście powinien być `zywnosc-radar`.
+5. Zapytaj, np.: „Użyj zywnosc-radar: co musi być na etykiecie suplementu diety w Polsce, a co wynika z prawa UE?”.
+   Przy pierwszym użyciu Claude poprosi o zgodę na narzędzie.
+
+Nie przenoś potem folderu projektu, bo konfiguracja zapisuje jego ścieżkę. Po przeniesieniu powtórz kroki 2–4.
+
+**Jeśli chcesz, żeby model zawsze sięgał do bazy,** utwórz w Claude projekt (Projects) i wpisz w jego instrukcjach:
+
+> Na pytania o prawo żywnościowe odpowiadaj na podstawie serwera zywnosc-radar. Znajdź przepis, przeczytaj go w całości
+> i podaj link. Sprawdź prawo UE i polskie. Jeśli baza nie ma odpowiedzi, napisz to.
+
+**Gdy serwera nie widać:**
+
+- Otwórz **Settings → Developer**. Przy serwerze jest jego stan i błąd, a **Edit Config** pokazuje plik konfiguracji.
+- Jeśli w pliku nie ma `zywnosc-radar`, dodaj go ręcznie, zapisz plik i uruchom aplikację ponownie:
+
+  ```json
+  {
+    "mcpServers": {
+      "zywnosc-radar": {
+        "command": "/ścieżka/do/uv",
+        "args": ["run", "--directory", "/ścieżka/do/zywnosc-radar", "server.py"]
+      }
     }
   }
-}
-```
+  ```
 
-Zamknij aplikację całkowicie i uruchom ją ponownie. Na Windows w ścieżkach używaj `\\` zamiast `\`.
+  Na Windows w ścieżkach używaj `\\` zamiast `\`.
+- Logi: na macOS `~/Library/Logs/Claude/mcp-server-zywnosc-radar.log`, na Windows `%APPDATA%\Claude\logs`.
+
+**Odłączenie:** usuń wpis `zywnosc-radar` z tego samego pliku i uruchom aplikację ponownie.
 
 ### OpenAI Codex
 
