@@ -3,7 +3,7 @@ name = "zywnosc-radar"
 version = "0.1.0"
 description = "Lokalna baza unijnego i polskiego prawa żywnościowego z monitoringiem zmian, dostępna przez MCP"
 license = "MIT"
-requires-python = ">=3.11"
+requires-python = ">=3.11,<3.14"
 dependencies = [
     "mcp>=1.10,<2",
     "pypdf>=5",
@@ -14,3 +14,7 @@ dependencies = [
 
 [tool.uv]
 package = false
+# Mac z procesorem Intel: nowsze cryptography i onnxruntime nie mają dla niego gotowych paczek, a onnxruntime 1.23 kończy się na Pythonie 3.13.
+# Starsze cryptography ma znane podatności, ale ten serwer go nie używa (jest zależnością logowania HTTP w pakiecie mcp).
+required-environments = ["sys_platform == 'darwin' and platform_machine == 'x86_64'"]
+constraint-dependencies = ["cryptography<=48.0.1; sys_platform == 'darwin' and platform_machine == 'x86_64'"]
