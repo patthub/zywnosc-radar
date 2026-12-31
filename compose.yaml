@@ -1,0 +1,16 @@
+services:
+  zywnosc-radar:
+    build: .
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8000:8000"  # tylko ten komputer; na świat wystawia tunel, nie router
+    environment:
+      LIMIT_NA_MINUTE: 120
+    volumes:
+      - dane:/data
+    mem_limit: 3g
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+
+volumes:
+  dane:
